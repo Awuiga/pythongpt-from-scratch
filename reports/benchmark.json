@@ -1,0 +1,120 @@
+{
+  "environment": {
+    "device": "NVIDIA GeForce RTX 2070",
+    "python": "3.13.2",
+    "torch": "2.14.1+cu126",
+    "cuda": "12.6"
+  },
+  "settings": {
+    "seed": 42,
+    "input_shape": [
+      16,
+      256
+    ],
+    "logits_shape": [
+      16,
+      256,
+      8192
+    ],
+    "tie_weights": false,
+    "test_precision": "FP32",
+    "test_rtol": 0.0,
+    "precision": "FP16 autocast",
+    "warmup_iterations": 10,
+    "forward_iterations": 50,
+    "training_iterations": 20,
+    "memory": "Peak PyTorch allocation in MiB after warmup, one model"
+  },
+  "tests": {
+    "rope_norm": {
+      "max_abs_error": 9.5367431640625e-07,
+      "atol": 1e-05,
+      "passed": true
+    },
+    "rope_zero_position": {
+      "max_abs_error": 0.0,
+      "atol": 0.0,
+      "passed": true
+    },
+    "rope_relative_position": {
+      "max_abs_error": 2.1457672119140625e-06,
+      "atol": 2e-05,
+      "passed": true
+    },
+    "manual_vs_sdpa_rope": {
+      "max_abs_error": 1.9073486328125e-06,
+      "atol": 1e-05,
+      "passed": true
+    },
+    "causal_manual_rope": {
+      "max_abs_error": 0.0,
+      "atol": 1e-06,
+      "passed": true
+    },
+    "causal_sdpa_rope": {
+      "max_abs_error": 0.0,
+      "atol": 1e-06,
+      "passed": true
+    },
+    "manual_vs_sdpa_absolute": {
+      "max_abs_error": 1.6689300537109375e-06,
+      "atol": 1e-05,
+      "passed": true
+    },
+    "causal_manual_absolute": {
+      "max_abs_error": 0.0,
+      "atol": 1e-06,
+      "passed": true
+    },
+    "causal_sdpa_absolute": {
+      "max_abs_error": 0.0,
+      "atol": 1e-06,
+      "passed": true
+    }
+  },
+  "variants": {
+    "manual_rope": {
+      "parameters": 8936960,
+      "forward_ms": 15.208886000327766,
+      "training_step_ms": 50.54336999892257,
+      "forward_peak_mib": 132.671875,
+      "training_peak_mib": 1050.5771484375,
+      "optimizer_updates": 20,
+      "finite_losses_and_final_gradients_and_weights": true
+    },
+    "sdpa_rope": {
+      "parameters": 8936960,
+      "forward_ms": 7.794141999911517,
+      "training_step_ms": 32.40522500127554,
+      "forward_peak_mib": 133.4404296875,
+      "training_peak_mib": 762.9580078125,
+      "optimizer_updates": 20,
+      "finite_losses_and_final_gradients_and_weights": true
+    },
+    "sdpa_absolute": {
+      "parameters": 9002496,
+      "forward_ms": 6.285447999835014,
+      "training_step_ms": 28.381434999755584,
+      "forward_peak_mib": 133.939453125,
+      "training_peak_mib": 763.51953125,
+      "optimizer_updates": 20,
+      "finite_losses_and_final_gradients_and_weights": true
+    }
+  },
+  "speedups": {
+    "manual_over_sdpa_rope": {
+      "forward": 1.9513226729126085,
+      "training_step": 1.5597290250857099
+    },
+    "absolute_over_rope_sdpa": {
+      "forward": 0.806432318003235,
+      "training_step": 0.8758289750692497
+    }
+  },
+  "parameters": {
+    "absolute": 9002496,
+    "rope": 8936960,
+    "saved": 65536,
+    "reduction_percent": 0.7279758857987829
+  }
+}

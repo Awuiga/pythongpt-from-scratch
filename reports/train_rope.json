@@ -1,0 +1,22 @@
+{
+  "train_seconds": 332.709046199976,
+  "train_script_seconds": 335.87474970001495,
+  "shared_weights_sha256": "bcc027159e98ba5a32738815f9f15d1e0d3a7af61f54c05ce3836f9a58a1b583",
+  "batches_sha256": "04ab30979a6f08c3f1520ddeaceb806d6a56298e06715da1bf680eb667494a55",
+  "train_tokens_seen": 40958208,
+  "steps": 10000,
+  "updates": 9999,
+  "grad_scaler_skips": 1,
+  "skipped_steps": [
+    8777
+  ],
+  "finite_train_losses": 10000,
+  "finite_validation_losses": 123,
+  "final_weights_finite": true,
+  "last_loss": 2.2995986938476562,
+  "last_100_loss": 2.7684296774864197,
+  "val_loss": 2.8808993157886325,
+  "val_targets": 499968,
+  "validation_perplexity": 17.830301042720574,
+  "parameters": 8936960
+}

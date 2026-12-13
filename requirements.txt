@@ -1,0 +1,7 @@
+torch
+datasets
+tokenizers
+PyYAML
+numpy
+matplotlib
+tqdm

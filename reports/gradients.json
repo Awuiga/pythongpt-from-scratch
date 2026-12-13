@@ -1,0 +1,27 @@
+{
+  "device": "cpu",
+  "precision": "FP32",
+  "input_shape": [
+    2,
+    17
+  ],
+  "logits_shape": [
+    2,
+    17,
+    8192
+  ],
+  "atol": 1e-05,
+  "rtol": 0.0,
+  "results": {
+    "absolute": {
+      "gradient_tensors_compared": 84,
+      "max_abs_error": 2.9802322387695312e-08,
+      "finite": true
+    },
+    "rope": {
+      "gradient_tensors_compared": 83,
+      "max_abs_error": 4.470348358154297e-08,
+      "finite": true
+    }
+  }
+}

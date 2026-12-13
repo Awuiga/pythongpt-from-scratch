@@ -1,0 +1,82 @@
+{
+  "dataset": "codeparrot/codeparrot-clean",
+  "revision": "35a59fb025bc0a102f7d96eac09d145b896d487b",
+  "excluded": {
+    "license": 21405,
+    "full": 1259,
+    "literal_special_token": 2
+  },
+  "intersections": {
+    "train_val": {
+      "repositories": 0,
+      "contents": 0
+    },
+    "train_test": {
+      "repositories": 0,
+      "contents": 0
+    },
+    "val_test": {
+      "repositories": 0,
+      "contents": 0
+    }
+  },
+  "splits": {
+    "train": {
+      "documents": 30000,
+      "repositories": 20327,
+      "licenses": {
+        "apache-2.0": 10566,
+        "bsd-3-clause": 5813,
+        "mit": 12472,
+        "bsd-2-clause": 1149
+      },
+      "tokens": 40000000,
+      "encoded_documents": 12941,
+      "eos": 12940,
+      "min_id": 3,
+      "max_id": 8191,
+      "round_trips": 12941
+    },
+    "val": {
+      "documents": 1000,
+      "repositories": 755,
+      "licenses": {
+        "apache-2.0": 322,
+        "bsd-3-clause": 171,
+        "mit": 448,
+        "bsd-2-clause": 59
+      },
+      "tokens": 500000,
+      "encoded_documents": 182,
+      "eos": 181,
+      "min_id": 3,
+      "max_id": 8191,
+      "round_trips": 182
+    },
+    "test": {
+      "documents": 1000,
+      "repositories": 766,
+      "licenses": {
+        "apache-2.0": 396,
+        "mit": 383,
+        "bsd-3-clause": 176,
+        "bsd-2-clause": 45
+      },
+      "tokens": 500000,
+      "encoded_documents": 192,
+      "eos": 191,
+      "min_id": 3,
+      "max_id": 8191,
+      "round_trips": 192
+    }
+  },
+  "bpe_train_documents": 30000,
+  "special_ids": {
+    "[PAD]": 0,
+    "[UNK]": 1,
+    "[BOS]": 2,
+    "[EOS]": 3
+  },
+  "whitespace_round_trip": true,
+  "vocab_size": 8192
+}

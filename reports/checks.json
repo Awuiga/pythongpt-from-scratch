@@ -1,0 +1,54 @@
+{
+  "compiled": [
+    "benchmark.py",
+    "data.py",
+    "dataset.py",
+    "evaluate.py",
+    "generate.py",
+    "model.py",
+    "train.py"
+  ],
+  "packages": {
+    "torch": "2.14.1+cu126",
+    "datasets": "5.2.0",
+    "tokenizers": "0.23.3",
+    "PyYAML": "6.0.4",
+    "numpy": "2.5.5",
+    "matplotlib": "3.11.2",
+    "tqdm": "4.70.1"
+  },
+  "tokenizer_sha256": "9023d85df44eb99fa235f9e9ae8acce24c8c664f593a7283ff8d8bd5ce9460c4",
+  "round_trip_examples": 4,
+  "splits": {
+    "train": {
+      "tensor_shape": [
+        40000000
+      ],
+      "dtype": "torch.int64",
+      "tensor_sha256": "c6be1dda43cf7ba657ef40884739adc223740405ba6a869f06cf5ce4877ada16",
+      "windows_checked": 156249,
+      "targets": 39999744,
+      "unused_target_tail": 255
+    },
+    "val": {
+      "tensor_shape": [
+        500000
+      ],
+      "dtype": "torch.int64",
+      "tensor_sha256": "afa8dda6e30a51a2875ff345414f9ef37142c3399d60917009c6a7c8b2458d1a",
+      "windows_checked": 1953,
+      "targets": 499968,
+      "unused_target_tail": 31
+    },
+    "test": {
+      "tensor_shape": [
+        500000
+      ],
+      "dtype": "torch.int64",
+      "tensor_sha256": "d0aa3950b4895493f7a2b7f2f1f14677420ff1d06e523ba8cc730a093a2c1761",
+      "windows_checked": 1953,
+      "targets": 499968,
+      "unused_target_tail": 31
+    }
+  }
+}

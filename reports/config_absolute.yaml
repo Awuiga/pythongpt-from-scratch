@@ -1,0 +1,38 @@
+# Model
+vocab_size: 8192
+embedding_dim: 256
+block_size: 256
+num_heads: 8
+num_layers: 6
+use_sdpa: true
+tie_weights: false
+use_rope: false
+rope_theta: 10000.0
+
+# Training
+batch_size: 16
+learning_rate: 0.0003
+batches: 10000
+max_grad_norm: 1.0
+warmup_steps: 500
+min_learning_rate: 0.00003
+lr_decay_steps: 10000
+seed: 42
+
+# Data
+dataset_name: codeparrot/codeparrot-clean
+shuffle_buffer_size: 10000
+train_documents: 30000
+val_documents: 1000
+test_documents: 1000
+max_train_tokens: 40000000
+max_val_tokens: 500000
+max_test_tokens: 500000
+
+# Checkpoint
+checkpoint_path: data/checkpoint_absolute.pt
+
+# Generation
+max_new_tokens: 200
+temperature: 0.7
+top_k: 40
