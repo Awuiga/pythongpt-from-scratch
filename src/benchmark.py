@@ -1,9 +1,4 @@
-import gc
-import json
-import math
-import platform
 import time
-from pathlib import Path
 
 import torch
 import torch.nn as nn
@@ -22,6 +17,7 @@ num_layers = config['num_layers']
 batch_size = config['batch_size']
 seed = config['seed']
 tie_weights = config['tie_weights']
+use_rope = config['use_rope']
 rope_theta = config['rope_theta']
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -29,297 +25,288 @@ use_amp = device == 'cuda'
 torch.manual_seed(seed)
 
 head_size = embedding_dim // num_heads
-warmup = 10
-forward_iterations = 50
-train_iterations = 20
-tests = {}
 
+rope = RotaryEmbedding(head_size, rope_theta).to(device)
 
-def check_difference(name, difference, atol):
-    passed = math.isfinite(difference) and difference <= atol
-    tests[name] = {
-        'max_abs_error': difference,
-        'atol': atol,
-        'passed': passed,
-    }
-    print(name, difference, 'atol', atol)
-    if not passed:
-        raise AssertionError(f'{name}: {difference} exceeds {atol}')
+x = torch.randn(
+    batch_size,
+    num_heads,
+    block_size,
+    head_size,
+    device = device
+)
+rotated_x = rope(x)
+original_norm = torch.linalg.vector_norm(x, dim = -1)
+rotated_norm = torch.linalg.vector_norm(rotated_x, dim = -1)
+norm_diff = (original_norm - rotated_norm).abs().max().item()
+print('RoPE norm difference:', norm_diff)
 
+original_zero = x[:, :, 0, :]
+rotated_zero = rotated_x[:, :, 0, :]
+zero_diff = (original_zero - rotated_zero).abs().max().item()
+print('RoPE zero position difference:', zero_diff)
 
-def check_rope():
-    rope = RotaryEmbedding(head_size, rope_theta).to(device)
-    x = torch.randn(
-        batch_size, num_heads, block_size, head_size, device=device
-    )
-    rotated_x = rope(x)
-    original_norm = torch.linalg.vector_norm(x, dim=-1)
-    rotated_norm = torch.linalg.vector_norm(rotated_x, dim=-1)
-    norm_diff = (original_norm - rotated_norm).abs().max().item()
-    check_difference('rope_norm', norm_diff, 1e-5)
+q = torch.randn(
+    batch_size, num_heads, 1, head_size, device = device
+)
 
-    original_zero = x[:, :, 0, :]
-    rotated_zero = rotated_x[:, :, 0, :]
-    zero_diff = (original_zero - rotated_zero).abs().max().item()
-    check_difference('rope_zero_position', zero_diff, 0.0)
+k = torch.randn(
+    batch_size, num_heads, 1, head_size, device = device
+)
 
-    q = torch.randn(batch_size, num_heads, 1, head_size, device=device)
-    k = torch.randn(batch_size, num_heads, 1, head_size, device=device)
-    q = q.expand(-1, -1, block_size, -1)
-    k = k.expand(-1, -1, block_size, -1)
-    rotated_q = rope(q)
-    rotated_k = rope(k)
+q = q.expand(-1, -1, block_size, -1)
+k = k.expand(-1, -1, block_size, -1)
 
-    score_first = (rotated_q[:, :, 0, :] * rotated_k[:, :, 5, :]).sum(dim=-1)
-    score_second = (rotated_q[:, :, 10, :] * rotated_k[:, :, 15, :]).sum(
-        dim=-1
-    )
-    relative_diff = (score_first - score_second).abs().max().item()
-    check_difference('rope_relative_position', relative_diff, 2e-5)
+rotated_q = rope(q)
+rotated_k = rope(k)
 
+score_first = (
+    rotated_q[:, :, 0, :] * rotated_k[:, :, 5, :]
+).sum(dim = -1)
 
-def make_model(use_sdpa, use_rope):
-    return LanguageModel(
-        vocab_size,
-        embedding_dim,
-        block_size,
-        num_heads,
-        num_layers,
-        use_sdpa=use_sdpa,
-        tie_weights=tie_weights,
-        use_rope=use_rope,
-        rope_theta=rope_theta,
-    )
+score_second = (
+    rotated_q[:, :, 10, :] * rotated_k[:, :, 15, :]
+).sum(dim = -1)
 
+relative_diff = (score_first - score_second).abs().max().item()
+print('RoPE relative position difference:', relative_diff)
 
-@torch.no_grad()
-def check_attention(input_ids, use_rope):
-    name = 'rope' if use_rope else 'absolute'
-    model_manual = make_model(False, use_rope).to(device)
-    model_sdpa = make_model(True, use_rope).to(device)
-    model_sdpa.load_state_dict(model_manual.state_dict())
-    model_manual.eval()
-    model_sdpa.eval()
+model_manual = LanguageModel(
+    vocab_size,
+    embedding_dim,
+    block_size,
+    num_heads,
+    num_layers,
+    use_sdpa = False,
+    tie_weights = tie_weights,
+    use_rope = use_rope,
+    rope_theta = rope_theta
+).to(device)
 
-    prefix_length = block_size // 2
-    modified_ids = input_ids.clone()
-    modified_ids[:, prefix_length:] = (
-        modified_ids[:, prefix_length:] + 1
-    ) % vocab_size
+model_sdpa = LanguageModel(
+    vocab_size,
+    embedding_dim,
+    block_size,
+    num_heads,
+    num_layers,
+    use_sdpa = True,
+    tie_weights = tie_weights,
+    use_rope = use_rope,
+    rope_theta = rope_theta
+).to(device)
 
+model_sdpa.load_state_dict(model_manual.state_dict())
+
+model_manual.eval()
+model_sdpa.eval()
+
+input_ids = torch.randint(
+    0, vocab_size, (batch_size, block_size), device = device
+)
+
+prefix_length = block_size // 2
+modified_ids = input_ids.clone()
+
+modified_ids[:, prefix_length:] = torch.randint(
+    0,
+    vocab_size,
+    (batch_size, block_size - prefix_length),
+    device = device
+)
+
+with torch.no_grad():
+    logits_original = model_sdpa(input_ids)
+    logits_modified = model_sdpa(modified_ids)
+
+    original_prefix = logits_original[:, :prefix_length, :]
+    modified_prefix = logits_modified[:, :prefix_length, :]
+    causal_diff_sdpa = (original_prefix - modified_prefix).abs().max().item()
+
+print('SDPA causal difference:', causal_diff_sdpa)
+
+with torch.no_grad():
+    logits_original = model_manual(input_ids)
+    logits_modified = model_manual(modified_ids)
+
+    original_prefix = logits_original[:, :prefix_length, :]
+    modified_prefix = logits_modified[:, :prefix_length, :]
+    causal_diff_manual = (original_prefix - modified_prefix).abs().max().item()
+
+print('Manual causal difference:', causal_diff_manual)
+
+del logits_original, logits_modified
+del original_prefix, modified_prefix
+del x, rotated_x, q, k, rotated_q, rotated_k
+
+targets = torch.randint(
+    0, vocab_size, (batch_size, block_size), device = device
+)
+
+with torch.no_grad():
     logits_manual = model_manual(input_ids)
     logits_sdpa = model_sdpa(input_ids)
-    expected_shape = (batch_size, block_size, vocab_size)
-    if (
-        logits_manual.shape != expected_shape
-        or logits_sdpa.shape != expected_shape
-    ):
-        raise AssertionError('Unexpected logits shape')
     max_diff = (logits_manual - logits_sdpa).abs().max().item()
-    check_difference(f'manual_vs_sdpa_{name}', max_diff, 1e-5)
+print('Max difference:', max_diff)
 
-    for mode, model, logits_original in (
-        ('manual', model_manual, logits_manual),
-        ('sdpa', model_sdpa, logits_sdpa),
-    ):
-        logits_modified = model(modified_ids)
-        original_prefix = logits_original[:, :prefix_length, :]
-        modified_prefix = logits_modified[:, :prefix_length, :]
-        causal_diff = (original_prefix - modified_prefix).abs().max().item()
-        check_difference(f'causal_{mode}_{name}', causal_diff, 1e-6)
-
-
-def start_measurement():
-    if device == 'cuda':
-        torch.cuda.synchronize()
-        torch.cuda.reset_peak_memory_stats()
-    return time.perf_counter()
-
-
-def finish_measurement(start_time, iterations):
-    if device == 'cuda':
-        torch.cuda.synchronize()
-    end_time = time.perf_counter()
-    peak_mib = None
-    if device == 'cuda':
-        peak_mib = torch.cuda.max_memory_allocated() / (1024**2)
-    return (end_time - start_time) / iterations * 1000, peak_mib
-
+del logits_manual, logits_sdpa
 
 def benchmark_forward(model, input_ids, iterations=50):
     model.eval()
 
     with torch.no_grad():
-        for _ in range(warmup):
+        for _ in range(10):
             with torch.autocast(
-                device_type=device, dtype=torch.float16, enabled=use_amp
+                device_type = device,
+                dtype = torch.float16,
+                enabled = use_amp
             ):
                 model(input_ids)
 
-        start_time = start_measurement()
+        if device == 'cuda':
+            torch.cuda.synchronize()
+
+        start_time = time.perf_counter()
+
         for _ in range(iterations):
             with torch.autocast(
-                device_type=device, dtype=torch.float16, enabled=use_amp
+                device_type = device, 
+                dtype = torch.float16,
+                enabled = use_amp
             ):
                 model(input_ids)
 
-        return finish_measurement(start_time, iterations)
+        if device == 'cuda':
+            torch.cuda.synchronize()
 
+        end_time = time.perf_counter()
+
+    return (end_time - start_time) / iterations * 1000
 
 def benchmark_train(model, input_ids, targets, iterations=20):
     model.train()
+
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.AdamW(
-        model.parameters(), lr=config['learning_rate']
-    )
-    scaler = torch.amp.GradScaler('cuda', enabled=use_amp)
+        model.parameters(), lr = config['learning_rate']
+        )
+    scaler = torch.amp.GradScaler('cuda', enabled = use_amp)
 
     def train_step():
         optimizer.zero_grad()
 
         with torch.autocast(
-            device_type=device, dtype=torch.float16, enabled=use_amp
+            device_type = device,
+            dtype = torch.float16,
+            enabled = use_amp
         ):
             logits = model(input_ids)
-            loss = criterion(
-                logits.reshape(-1, vocab_size), targets.reshape(-1)
-            )
+            loss = criterion(logits.reshape(-1, vocab_size), targets.reshape(-1))
         scaler.scale(loss).backward()
         scaler.unscale_(optimizer)
+
         torch.nn.utils.clip_grad_norm_(
-            model.parameters(), max_norm=config['max_grad_norm']
+            model.parameters(), max_norm = config['max_grad_norm']
         )
+
         scaler.step(optimizer)
         scaler.update()
-        return loss.detach()
 
-    losses = [train_step() for _ in range(warmup)]
+    for _ in range(10):
+        train_step()
 
-    param = model.token_embedding.weight
-    initial_step = int(optimizer.state[param]['step'].item())
-    start_time = start_measurement()
-    for _ in range(iterations):
-        losses.append(train_step())
-    elapsed, peak_mib = finish_measurement(start_time, iterations)
-    updates = int(optimizer.state[param]['step'].item()) - initial_step
-    if not torch.isfinite(torch.stack(losses)).all() or updates != iterations:
-        raise AssertionError('Invalid loss or skipped timed update')
-    for p in model.parameters():
-        if (
-            p.grad is None
-            or not torch.isfinite(p).all()
-            or not torch.isfinite(p.grad).all()
-        ):
-            raise AssertionError('Non-finite parameter or gradient')
-    return elapsed, peak_mib, updates
-
-
-def benchmark_model(use_sdpa, use_rope, input_ids, targets, initial_state):
-    # Keep one model on the GPU and reuse the same shared layers.
-    gc.collect()
     if device == 'cuda':
-        torch.cuda.empty_cache()
-    model = make_model(use_sdpa, use_rope)
-    state = model.state_dict()
-    for key in state:
-        if key in initial_state:
-            state[key] = initial_state[key]
-    model.load_state_dict(state)
-    model = model.to(device)
-    parameters = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    forward_time, forward_peak = benchmark_forward(
-        model, input_ids, forward_iterations
-    )
-    train_time, train_peak, updates = benchmark_train(
-        model, input_ids, targets, train_iterations
-    )
-    return {
-        'parameters': parameters,
-        'forward_ms': forward_time,
-        'training_step_ms': train_time,
-        'forward_peak_mib': forward_peak,
-        'training_peak_mib': train_peak,
-        'optimizer_updates': updates,
-        'finite_losses_and_final_gradients_and_weights': True,
-    }
+        torch.cuda.synchronize()
 
+    start_time = time.perf_counter()
 
-check_rope()
-input_ids = torch.randint(
-    0, vocab_size, (batch_size, block_size), device=device
+    for _ in range(iterations):
+        train_step()
+
+    if device == 'cuda':
+        torch.cuda.synchronize()
+
+    end_time = time.perf_counter()
+
+    return (end_time - start_time) / iterations * 1000
+
+manual_time = benchmark_forward(model_manual, input_ids)
+sdpa_time = benchmark_forward(model_sdpa, input_ids)
+speed_up = manual_time / sdpa_time
+
+print('\nForward Benchmark')
+print('Manual:', manual_time, 'ms')
+print('SDPA:', sdpa_time, 'ms')
+print('Speedup:', speed_up)
+        
+manual_train_time = benchmark_train(model_manual, input_ids, targets)
+sdpa_train_time = benchmark_train(model_sdpa, input_ids, targets)
+train_speed_up = manual_train_time / sdpa_train_time
+
+print('\nTraining Benchmark')
+print('Manual:', manual_train_time, 'ms')
+print('SDPA:', sdpa_train_time, 'ms')
+print('Speedup:', train_speed_up)
+
+del model_manual, model_sdpa
+
+if device == 'cuda':
+    torch.cuda.empty_cache()
+
+model_rope = LanguageModel(
+    vocab_size,
+    embedding_dim,
+    block_size,
+    num_heads,
+    num_layers,
+    use_sdpa=True,
+    use_rope = True,
+    tie_weights=False,
+    rope_theta = rope_theta
+).to(device)
+
+model_absolute = LanguageModel(
+    vocab_size,
+    embedding_dim,
+    block_size,
+    num_heads,
+    num_layers,
+    use_sdpa=True,
+    use_rope = False,
+    tie_weights=False,
+    rope_theta = rope_theta
+).to(device)
+
+rope_params = sum(
+    p.numel()
+    for p in model_rope.parameters()
+    if p.requires_grad
 )
-targets = torch.randint(0, vocab_size, (batch_size, block_size), device=device)
-check_attention(input_ids, use_rope=True)
-check_attention(input_ids, use_rope=False)
 
-initial_state = make_model(True, False).state_dict()
-variants = {}
-for name, use_sdpa, use_rope in (
-    ('manual_rope', False, True),
-    ('sdpa_rope', True, True),
-    ('sdpa_absolute', True, False),
-):
-    variants[name] = benchmark_model(
-        use_sdpa, use_rope, input_ids, targets, initial_state
-    )
-    print(name, variants[name])
+absolute_params = sum(
+    p.numel()
+    for p in model_absolute.parameters()
+    if p.requires_grad
+)
 
-rope_params = variants['sdpa_rope']['parameters']
-absolute_params = variants['sdpa_absolute']['parameters']
 saved_params = absolute_params - rope_params
-reduction = saved_params / absolute_params * 100
-if saved_params != block_size * embedding_dim:
-    raise AssertionError('Unexpected difference in parameter counts')
+reduction = (saved_params / absolute_params) * 100
 
-speedups = {}
-for comparison, baseline in (
-    ('manual_over_sdpa_rope', 'manual_rope'),
-    ('absolute_over_rope_sdpa', 'sdpa_absolute'),
-):
-    speedups[comparison] = {
-        'forward': (
-            variants[baseline]['forward_ms']
-            / variants['sdpa_rope']['forward_ms']
-        ),
-        'training_step': (
-            variants[baseline]['training_step_ms']
-            / variants['sdpa_rope']['training_step_ms']
-        ),
-    }
+rope_time = benchmark_forward(model_rope, input_ids)
+absolute_time = benchmark_forward(model_absolute, input_ids)
 
-report = {
-    'environment': {
-        'device': torch.cuda.get_device_name(0) if use_amp else 'cpu',
-        'python': platform.python_version(),
-        'torch': torch.__version__,
-        'cuda': torch.version.cuda,
-    },
-    'settings': {
-        'seed': seed,
-        'input_shape': list(input_ids.shape),
-        'logits_shape': [batch_size, block_size, vocab_size],
-        'tie_weights': tie_weights,
-        'test_precision': 'FP32',
-        'test_rtol': 0.0,
-        'precision': 'FP16 autocast' if use_amp else 'FP32',
-        'warmup_iterations': warmup,
-        'forward_iterations': forward_iterations,
-        'training_iterations': train_iterations,
-        'memory': 'Peak PyTorch allocation in MiB after warmup, one model',
-    },
-    'tests': tests,
-    'variants': variants,
-    'speedups': speedups,
-    'parameters': {
-        'absolute': absolute_params,
-        'rope': rope_params,
-        'saved': saved_params,
-        'reduction_percent': reduction,
-    },
-}
-print('Speedups:', speedups)
-print('Parameters:', report['parameters'])
-Path('reports').mkdir(exist_ok=True)
-with open('reports/benchmark.json', 'w', encoding='utf-8') as file:
-    json.dump(report, file, indent=2, allow_nan=False)
-    file.write('\n')
+rope_train_time = benchmark_train(model_rope, input_ids, targets)
+absolute_train_time = benchmark_train(model_absolute, input_ids, targets)
+
+print('\nPositional Encoding Comparison')
+print('RoPE parameters:', rope_params)
+print('Absolute parameters:', absolute_params)
+print('Saved parameters:', saved_params)
+print('Reduction:', reduction, '%')
+
+print('\nPosition Forward Benchmark')
+print('RoPE:', rope_time, 'ms')
+print('Absolute:', absolute_time, 'ms')
+
+print('\nPosition Training Benchmark')
+print('RoPE:', rope_train_time, 'ms')
+print('Absolute:', absolute_train_time, 'ms')

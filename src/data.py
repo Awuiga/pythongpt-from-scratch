@@ -1,8 +1,5 @@
 from pathlib import Path
 import hashlib
-import json
-from collections import Counter
-from itertools import combinations
 
 import torch
 import yaml
@@ -28,14 +25,15 @@ max_train_tokens = config['max_train_tokens']
 max_val_tokens = config['max_val_tokens']
 max_test_tokens = config['max_test_tokens']
 
-revision = '35a59fb025bc0a102f7d96eac09d145b896d487b'
-dataset = load_dataset(
-    dataset_name, revision=revision, split='train', streaming=True
-)
-dataset = dataset.shuffle(seed=seed, buffer_size=shuffle_buffer_size)
+dataset = load_dataset(dataset_name, split = 'train', streaming = True)
+dataset = dataset.shuffle(seed = seed, buffer_size = shuffle_buffer_size)
 
-allowed_licenses = {'mit', 'apache-2.0', 'bsd-2-clause', 'bsd-3-clause'}
-
+allowed_licenses = {
+    'mit',
+    'apache-2.0',
+    'bsd-2-clause',
+    'bsd-3-clause'
+}
 
 def get_split(repo_name):
     repo_hash = hashlib.sha256(repo_name.encode('utf-8')).hexdigest()
@@ -48,50 +46,30 @@ def get_split(repo_name):
     else:
         return 'test'
 
-
 train_texts = []
 val_texts = []
 test_texts = []
-texts = {'train': train_texts, 'val': val_texts, 'test': test_texts}
-limits = {
-    'train': train_documents,
-    'val': val_documents,
-    'test': test_documents,
-}
-repos = {key: set() for key in texts}
-hashes = {key: set() for key in texts}
-licenses = {key: Counter() for key in texts}
-excluded = Counter()
-special_tokens = ['[PAD]', '[UNK]', '[BOS]', '[EOS]']
 
 for document in dataset:
-    license_id = (document['license'] or '').strip().lower()
-    if license_id not in allowed_licenses:
-        excluded['license'] += 1
+    if document['license'] not in allowed_licenses:
         continue
 
     content = document['content']
-    repo_name = (document['repo_name'] or '').strip().casefold()
+    repo_name = document['repo_name']
 
     if not content or not content.strip() or not repo_name:
-        excluded['empty'] += 1
         continue
 
     split = get_split(repo_name)
-    if len(texts[split]) >= limits[split]:
-        excluded['full'] += 1
-        continue
-    if any(token in content for token in special_tokens):
-        excluded['literal_special_token'] += 1
-        continue
-    digest = hashlib.sha256(content.encode('utf-8')).digest()
-    if any(digest in values for values in hashes.values()):
-        excluded['duplicate'] += 1
-        continue
-    repos[split].add(repo_name)
-    hashes[split].add(digest)
-    licenses[split][license_id] += 1
-    texts[split].append(content)
+
+    if split == 'train' and len(train_texts) < train_documents:
+        train_texts.append(content)
+
+    elif split == 'val' and len(val_texts) < val_documents:
+        val_texts.append(content)
+
+    elif split == 'test' and len(test_texts) < test_documents:
+        test_texts.append(content)
 
     if (
         len(train_texts) >= train_documents
@@ -100,95 +78,45 @@ for document in dataset:
     ):
         break
 
-audit = {
-    'dataset': dataset_name,
-    'revision': revision,
-    'excluded': excluded,
-    'intersections': {},
-    'splits': {},
-    'bpe_train_documents': len(train_texts),
-}
-for a, b in combinations(texts, 2):
-    overlap = {
-        'repositories': len(repos[a] & repos[b]),
-        'contents': len(hashes[a] & hashes[b]),
-    }
-    if any(overlap.values()):
-        raise ValueError('Split overlap')
-    audit['intersections'][a + '_' + b] = overlap
-if any(len(texts[key]) != limits[key] for key in texts):
-    raise ValueError('Not enough documents')
-print('Selected documents:', limits)
-
-tokenizer = Tokenizer(BPE(unk_token='[UNK]'))
-tokenizer.pre_tokenizer = ByteLevel(add_prefix_space=False)
+tokenizer = Tokenizer(BPE(unk_token = '[UNK]'))
+tokenizer.pre_tokenizer = ByteLevel(add_prefix_space = False)
 tokenizer.decoder = ByteLevelDecoder()
 
 trainer = BpeTrainer(
-    vocab_size=vocab_size,
-    min_frequency=2,
-    special_tokens=special_tokens,
-    initial_alphabet=ByteLevel.alphabet(),
+    vocab_size = vocab_size,
+    min_frequency = 2,
+    special_tokens = ['[PAD]', '[UNK]', '[BOS]', '[EOS]'],
+    initial_alphabet = ByteLevel.alphabet()
 )
 
 tokenizer.train_from_iterator(train_texts, trainer)
-Path('data').mkdir(exist_ok=True)
+Path('data').mkdir(exist_ok = True)
 tokenizer.save('data/tokenizer.json')
-audit['special_ids'] = {t: tokenizer.token_to_id(t) for t in special_tokens}
-sample = 'def f():\r\n\tpass\n    # test\n\n'
-if tokenizer.decode(tokenizer.encode(sample).ids) != sample:
-    raise ValueError('Whitespace round trip failed')
-audit['whitespace_round_trip'] = True
-audit['vocab_size'] = tokenizer.get_vocab_size()
-if tokenizer.get_vocab_size() != vocab_size:
-    raise ValueError('Unexpected vocabulary size')
 
-
-def encode_data(texts, tokenizer, max_tokens, split):
+def encode_data(texts, tokenizer, max_tokens):
     ids = []
     eos_id = tokenizer.token_to_id('[EOS]')
 
-    for count, text in enumerate(texts, 1):
+    for text in texts:
         encoded = tokenizer.encode(text)
-        if tokenizer.decode(encoded.ids) != text:
-            raise ValueError('Document round trip failed')
         ids.extend(encoded.ids)
         ids.append(eos_id)
 
         if max_tokens is not None and len(ids) >= max_tokens:
             break
-    ids = torch.tensor(ids[:max_tokens], dtype=torch.long)
-    eos = int((ids == eos_id).sum())
-    if eos != count - int(ids[-1] != eos_id):
-        raise ValueError('Unexpected EOS count')
-    if ids.min() < eos_id or ids.max() >= vocab_size:
-        raise ValueError('Unexpected token ID')
-    audit['splits'][split] = {
-        'documents': len(texts),
-        'repositories': len(repos[split]),
-        'licenses': licenses[split],
-        'tokens': len(ids),
-        'encoded_documents': count,
-        'eos': eos,
-        'min_id': int(ids.min()),
-        'max_id': int(ids.max()),
-        'round_trips': count,
-    }
+    ids = ids[:max_tokens]
+    ids = torch.tensor(ids, dtype = torch.long)
 
     return ids
 
-
-train_ids = encode_data(train_texts, tokenizer, max_train_tokens, 'train')
+train_ids = encode_data(train_texts, tokenizer, max_tokens = max_train_tokens)
 torch.save(train_ids, 'data/train_ids.pt')
 
-val_ids = encode_data(val_texts, tokenizer, max_val_tokens, 'val')
+val_ids = encode_data(val_texts, tokenizer, max_tokens = max_val_tokens)
 torch.save(val_ids, 'data/val_ids.pt')
 
-test_ids = encode_data(test_texts, tokenizer, max_test_tokens, 'test')
+test_ids = encode_data(test_texts, tokenizer, max_tokens = max_test_tokens)
 torch.save(test_ids, 'data/test_ids.pt')
-Path('reports').mkdir(exist_ok=True)
-with open('reports/data_audit.json', 'w', encoding='utf-8') as file:
-    json.dump(audit, file, indent=2)
 
 print('Vocabulary size:', tokenizer.get_vocab_size())
 

@@ -2,7 +2,26 @@
 
 [Русский](README.md) · **English** · [Experiment report in Russian](reports/report.md) · [All 96 generations](reports/generation.json)
 
-A small decoder-only Transformer trained to continue Python code. I trained two versions on the same batches of CodeParrot Clean to measure what changes when rotary position embeddings replace a learned position table.
+I built a small decoder-only Transformer in PyTorch to continue Python code. My [seven source files](src/) cover data preparation, the model, training, evaluation, generation and experiments with attention and position encodings.
+
+## My experiments
+
+In [benchmark.py](src/benchmark.py), I check the properties of RoPE, causality and logit agreement between manual attention and SDPA. I then compare attention timings and separately measure speed and parameter counts for rotary and learned absolute positions.
+
+Codex ran my original benchmark on an RTX 2070 with the default `config.yaml`.
+
+| Comparison | Variant | Forward, ms | Training step, ms |
+|:---|:---|---:|---:|
+| Attention | Manual + RoPE | 16.05 | 53.57 |
+| Attention | SDPA + RoPE | 8.39 | 34.07 |
+| Positions | SDPA + Absolute | 6.36 | 29.10 |
+| Positions | SDPA + RoPE | 8.13 | 33.60 |
+
+In the first comparison, SDPA sped up the forward pass by **1.91×** and the training step by **1.57×**. The maximum logit difference was 1.91 × 10⁻⁶. Changing the second half of the input left the first half's logits unchanged in both implementations. The script creates fresh models for the position comparison, so SDPA + RoPE has two separate timings.
+
+## Additional experiment with Codex
+
+Following my experimental design, Codex trained both models from scratch on matched batches, audited the splits, measured peak memory and analyzed 96 generations. The results below come from that series. The repository includes the reports and figures without the auxiliary scripts.
 
 In this paired run, **RoPE** reduced test perplexity by **24.0%**. Training took 45.36 seconds longer on the RTX 2070 (+15.8%). Absolute produced more parseable continuations, 5 of 48 compared with 2 of 48 for RoPE.
 
@@ -44,7 +63,7 @@ $$
 
 Shifting both positions by the same amount preserves the dot product. The largest measured difference between pairs (0, 5) and (10, 15) was **2.15 × 10⁻⁶**. Removing the position table saves **65,536 parameters (0.728%)**.
 
-## Data and training
+## Data for the paired runs
 
 The [CodeParrot Clean](https://huggingface.co/datasets/codeparrot/codeparrot-clean) stream was filtered by license metadata to retain MIT, Apache-2.0, BSD-2-Clause and BSD-3-Clause files. A SHA-256 hash of each normalized repository name assigns it to a split. No repository or exact full-text hash appeared in two splits.
 
@@ -62,7 +81,9 @@ Both models started from scratch with seed 42. The initial shared weights, order
 
 [Learning rate](reports/plots/learning_rate.png) · [Perplexity](reports/plots/perplexity.png) · [Parameter counts](reports/plots/parameters.png) · [Exact metrics](reports/metrics.json)
 
-## Performance on an RTX 2070
+## Additional performance and memory measurements
+
+Codex measured one model at a time on the RTX 2070 for this series. The figures below use these timings. The table at the top comes from a separate run of my `benchmark.py`.
 
 | Variant | Forward, ms | AdamW step, ms | Forward peak, MiB | Step peak, MiB |
 |:---|---:|---:|---:|---:|
@@ -124,7 +145,7 @@ def fibonacci(n):
 
 [All 96 outputs and scores](reports/generation.json) include truncated and repetitive samples. [Breakdown by prompt and setting](reports/generation_comparison.md). Generated code was never executed. Parse success covers the entire text. Indentation refers to the first non-comment line of the body. A function with a value-bearing return or yield counts as structurally complete, even if a later separate statement fails to parse. Topic matching additionally requires reading all arguments and using task-related operations. Repetition counts token occurrences beyond the first in each continuation, excluding EOS. These checks cannot establish algorithmic correctness.
 
-## Reproducing the experiment on Windows
+## Running the project on Windows
 
 Tested with Python 3.13.2, PyTorch 2.14.1+cu126, CUDA 12.6 and a GeForce RTX 2070. Use a [CUDA-enabled PyTorch build](https://pytorch.org/get-started/locally/). See [checks.json](reports/checks.json) for the other package versions.
 
@@ -135,25 +156,25 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -c "import torch; print(torch.__version__, torch.cuda.get_device_name(0))"
-python src/data.py
 ```
 
-Skip `src/data.py` if you already have the verified local data. The repository excludes source documents, tensors, tokenizer and checkpoints. For the paired experiment, start in a clean checkout with the default `config.yaml`.
+The benchmark uses random inputs and runs without a dataset or trained weights.
 
 ```powershell
-python reports/scripts/check_data.py
-python reports/scripts/check_gradients.py
 python src/benchmark.py
-python reports/scripts/run_training.py absolute
-python reports/scripts/run_training.py rope
-python reports/scripts/evaluate_pair.py
-python reports/scripts/generate_grid.py .
-python reports/scripts/plots.py .
 ```
 
-The experiment scripts run `src/train.py` and `src/evaluate.py`, temporarily switching configurations and restoring the original afterwards. The two training runs require unused paths at `data/checkpoint_absolute.pt` and `data/checkpoint_rope.pt`. Outputs are written to `reports/`.
+Copy [Absolute](reports/config_absolute.yaml) or [RoPE](reports/config_rope.yaml) to `config.yaml`. RoPE is the default. Run `python src/data.py` once if you do not already have the tensors and tokenizer. Both configurations use the same local data and separate checkpoints.
 
-For one model, copy [Absolute](reports/config_absolute.yaml) or [RoPE](reports/config_rope.yaml) to `config.yaml`. Run `python src/train.py`, then `python src/evaluate.py` and `python src/generate.py`. The standard training script loads an existing checkpoint when present. Use the matching configuration for generation.
+```powershell
+python src/train.py
+python src/evaluate.py
+python src/generate.py
+```
+
+Use an unused `checkpoint_path` to train from scratch. For evaluation and generation, select the configuration that matches your checkpoint. Data, tokenizer, tensors and weights are excluded from the repository.
+
+My `data.py` hashes the original repository name. My `generate.py` supplies a newline after `def fibonacci(n):`. In the additional experiment, Codex normalized repository names, checked duplicates, matched initial shared weights and batch order, and left the newline up to the model. Standard runs can therefore produce different results. [Experiment details in Russian](reports/report.md)
 
 ## Limitations
 

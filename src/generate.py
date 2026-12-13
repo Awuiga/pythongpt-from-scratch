@@ -38,14 +38,16 @@ model = LanguageModel(
     block_size,
     num_heads,
     num_layers,
-    use_sdpa=use_sdpa,
-    tie_weights=tie_weights,
-    use_rope=use_rope,
-    rope_theta=rope_theta,
+    use_sdpa = use_sdpa,
+    tie_weights = tie_weights,
+    use_rope = use_rope,
+    rope_theta = rope_theta
 ).to(device)
 
 checkpoint = torch.load(
-    config['checkpoint_path'], map_location=device, weights_only=True
+    config['checkpoint_path'],
+    map_location = device,
+    weights_only = True
 )
 
 model.load_state_dict(checkpoint['model_state_dict'])
@@ -53,11 +55,9 @@ model.eval()
 
 tokenizer = Tokenizer.from_file('data/tokenizer.json')
 
-prompt = 'def fibonacci(n):'
+prompt = 'def fibonacci(n):\n'
 prompt_id = tokenizer.encode(prompt).ids
-input_ids = torch.tensor(prompt_id, dtype=torch.long, device=device).unsqueeze(
-    0
-)
+input_ids = torch.tensor(prompt_id, dtype = torch.long, device = device).unsqueeze(0)
 eos_id = tokenizer.token_to_id('[EOS]')
 
 with torch.no_grad():
@@ -66,14 +66,12 @@ with torch.no_grad():
         logits = model(input_context)
         logits = logits[:, -1, :]
         new_logits = logits / temperature
-        value, _ = torch.topk(new_logits, k=top_k)
+        value, _ = torch.topk(new_logits, k = top_k)
         threshold = value[:, -1:]
-        new_logits = new_logits.masked_fill(
-            new_logits < threshold, float('-inf')
-        )
-        probs = F.softmax(new_logits, dim=-1)
-        next_token = torch.multinomial(probs, num_samples=1)
-        input_ids = torch.cat([input_ids, next_token], dim=-1)
+        new_logits = new_logits.masked_fill(new_logits < threshold, float('-inf'))
+        probs = F.softmax(new_logits, dim = -1)
+        next_token = torch.multinomial(probs, num_samples = 1)
+        input_ids = torch.cat([input_ids, next_token], dim = -1)
         if next_token.item() == eos_id:
             break
 input_ids = input_ids.squeeze(0)

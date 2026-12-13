@@ -1,6 +1,5 @@
 from torch.utils.data import Dataset
 
-
 class LanguageModelDataset(Dataset):
     def __init__(self, ids, block_size):
 
